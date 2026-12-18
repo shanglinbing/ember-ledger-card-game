@@ -1,0 +1,93 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ember Ledger — a card duel</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:Georgia,serif;background:radial-gradient(circle at 50% 30%,#3d2b1f,#17110d 70%);color:#f3e5cf;min-height:100vh}
+.wrap{max-width:1080px;margin:auto;padding:22px}.top{display:flex;justify-content:space-between;align-items:center}
+h1{margin:0;font-size:34px;letter-spacing:2px}.sub{opacity:.75;font-style:italic}
+.stats{display:flex;gap:12px}.pill{background:#0008;border:1px solid #c9a45c66;border-radius:999px;padding:8px 14px}
+.table{margin-top:18px;background:linear-gradient(160deg,#274435,#16281f);border:2px solid #c9a45c;border-radius:24px;padding:20px;box-shadow:0 24px 60px #000a}
+.row{display:flex;justify-content:space-between;align-items:center;margin:8px 0}.label{letter-spacing:2px;text-transform:uppercase;font-size:13px;opacity:.85}
+.hand{display:flex;gap:12px;min-height:168px;align-items:flex-end;flex-wrap:wrap}
+.card{width:128px;height:168px;border-radius:14px;padding:12px;background:linear-gradient(165deg,#fff7e6,#e8d3a8);color:#2b1d12;border:2px solid #8a6a35;box-shadow:0 10px 22px #0008;cursor:pointer;transition:.15s;position:relative;text-align:left;font-family:inherit}
+.card:hover:not(:disabled){transform:translateY(-10px) rotate(-1deg)}.card:disabled{opacity:.45;cursor:not-allowed}
+.cost{position:absolute;top:8px;right:10px;background:#8c2f1b;color:#fff;border-radius:50%;width:28px;height:28px;display:grid;place-items:center;font-weight:bold}
+.suit{font-size:30px}.name{font-weight:bold;margin:6px 0}.text{font-size:13px;line-height:1.35}.pow{position:absolute;bottom:10px;left:12px;font-size:20px;font-weight:bold}
+.back{background:repeating-linear-gradient(45deg,#5b2333,#5b2333 8px,#74304a 8px,#74304a 16px);color:#ffd9a0;display:grid;place-items:center;font-size:34px;cursor:default}
+.center{display:flex;justify-content:space-between;align-items:center;border-top:1px dashed #ffffff44;border-bottom:1px dashed #ffffff44;padding:14px 0;margin:14px 0}
+#log{min-height:48px;font-style:italic;max-width:680px}button.act{background:#c9a45c;border:0;border-radius:999px;padding:12px 22px;font-weight:bold;cursor:pointer;font-size:16px}
+.overlay{position:fixed;inset:0;background:#100b08e8;display:grid;place-items:center;z-index:5}.panel{text-align:center;max-width:620px;padding:36px;border:1px solid #c9a45c;border-radius:24px;background:#211710}
+.panel h2{font-size:52px;margin:0 0 10px}.hidden{display:none}kbd{background:#000;border:1px solid #777;border-radius:5px;padding:1px 6px}
+</style></head><body>
+<div class="overlay" id="title"><div class="panel"><div style="font-size:54px">♠ ♥ ♣ ♦</div><h2>Ember Ledger</h2>
+<p>An original card duel. Spend Ember to play cards, break the rival ledger-keeper's guard, and reduce their Life to zero before yours runs out.</p>
+<p>Click a card or press <kbd>1</kbd>–<kbd>5</kbd>. Press <kbd>Enter</kbd> to end your turn.</p>
+<button class="act" onclick="start()">Begin the duel</button></div></div>
+<div class="overlay hidden" id="end"><div class="panel"><h2 id="endTitle"></h2><p id="endText"></p><button class="act" onclick="start()">Play again</button></div></div>
+<main class="wrap"><div class="top"><div><h1>EMBER LEDGER</h1><div class="sub">Every debt is paid in sparks.</div></div>
+<div class="stats"><div class="pill">Turn <b id="turn">1</b></div><div class="pill">Score <b id="score">0</b></div></div></div>
+<section class="table">
+<div class="row"><span class="label">Rival Keeper</span><span>Life <b id="eLife">24</b> · Guard <b id="eGuard">0</b> · Deck <b id="eDeck"></b></span></div>
+<div class="hand" id="eHand"></div>
+<div class="center"><div id="log">The ledger opens…</div><button class="act" id="endBtn" onclick="endTurn()">End turn ⏎</button></div>
+<div class="row"><span class="label">You</span><span>Life <b id="pLife">24</b> · Guard <b id="pGuard">0</b> · Ember <b id="ember">3</b>/<b id="emberMax">3</b> · Deck <b id="pDeck"></b></span></div>
+<div class="hand" id="pHand"></div>
+</section><p class="sub">Cards: attack damages Life (Guard absorbs first), guard blocks, ember fuels bigger plays, draw finds answers.</p></main>
+<script>
+const POOL=[
+['Spark Jab','♠',1,'Deal 4 damage.',{dmg:4}],['Cinder Wall','♥',1,'Gain 6 Guard.',{guard:6}],
+['Ledger Cut','♦',2,'Deal 7 damage.',{dmg:7}],['Ashen Insight','♣',1,'Draw 2 cards.',{draw:2}],
+['Kindled Heart','♥',2,'Heal 5 Life.',{heal:5}],['Ember Surge','♠',0,'Gain 2 Ember.',{ember:2}],
+['Vault of Coals','♣',2,'Gain 10 Guard.',{guard:10}],['Final Entry','♦',3,'Deal 11 damage.',{dmg:11}],
+['Smoke Veil','♣',1,'Gain 4 Guard, draw 1.',{guard:4,draw:1}],['Debt Collector','♠',2,'Deal 5, heal 3.',{dmg:5,heal:3}]];
+let S;
+const params=new URLSearchParams(location.search);
+let seed=(parseInt(params.get('seed')||'7',10)||7)>>>0;
+function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){let j=Math.floor(rand()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+function deck(){let d=[];for(let i=0;i<3;i++)d.push(...POOL.map(c=>({name:c[0],suit:c[1],cost:c[2],text:c[3],fx:c[4]})));return shuffle(d)}
+function start(){S={turn:1,score:0,p:{life:24,guard:0,ember:3,max:3,deck:deck(),hand:[]},e:{life:24,guard:0,ember:3,max:3,deck:deck(),hand:[]},busy:false};
+document.getElementById('title').classList.add('hidden');document.getElementById('end').classList.add('hidden');
+draw(S.p,5);draw(S.e,5);log('Your move. Play cards, then end the turn.');render()}
+function draw(who,n){for(let i=0;i<n;i++){if(!who.deck.length)who.deck=deck();who.hand.push(who.deck.pop())}}
+function log(t){document.getElementById('log').textContent=t}
+function hurt(who,n){let blocked=Math.min(who.guard,n);who.guard-=blocked;who.life-=n-blocked;return n-blocked}
+function applyFx(me,foe,c){let f=c.fx,msgs=[];
+ if(f.dmg)msgs.push(`dealt ${hurt(foe,f.dmg)} damage`);
+ if(f.guard){me.guard+=f.guard;msgs.push(`gained ${f.guard} Guard`)}
+ if(f.heal){me.life=Math.min(30,me.life+f.heal);msgs.push(`healed ${f.heal}`)}
+ if(f.ember){me.ember+=f.ember;msgs.push(`gained ${f.ember} Ember`)}
+ if(f.draw){draw(me,f.draw);msgs.push(`drew ${f.draw}`)}
+ return msgs.join(', ')}
+function play(i){if(S.busy)return;let c=S.p.hand[i];if(!c||c.cost>S.p.ember)return;
+ S.p.ember-=c.cost;S.p.hand.splice(i,1);let m=applyFx(S.p,S.e,c);S.score+=c.cost*10+(c.fx.dmg||0)*5;
+ log(`You played ${c.name}: ${m}.`);render();checkEnd()}
+function endTurn(){if(S.busy||checkEnd())return;S.busy=true;render();log('The Rival Keeper studies the ledger…');
+ setTimeout(()=>{S.e.max=Math.min(6,S.e.max+ (S.turn%2?1:0));S.e.ember=S.e.max;let played=[];
+  let guard=0;while(guard++<8){let idx=S.e.hand.findIndex(c=>c.cost<=S.e.ember);if(idx<0)break;
+   let c=S.e.hand.splice(idx,1)[0];S.e.ember-=c.cost;played.push(c.name+' ('+applyFx(S.e,S.p,c)+')');if(S.p.life<=0)break}
+  draw(S.e,Math.max(0,5-S.e.hand.length));
+  log(played.length?'Rival played '+played.join('; ')+'.':'Rival waits, conserving Ember.');
+  S.turn++;S.p.max=Math.min(6,3+Math.floor((S.turn-1)/2));S.p.ember=S.p.max;S.p.guard=Math.floor(S.p.guard/2);
+  draw(S.p,Math.max(0,5-S.p.hand.length));S.busy=false;render();checkEnd()},650)}
+function checkEnd(){if(S.e.life>0&&S.p.life>0)return false;let win=S.e.life<=0;
+ document.getElementById('endTitle').textContent=win?'🏆 Ledger Balanced!':'💀 Debt Collected';
+ document.getElementById('endText').textContent=win?`You win in ${S.turn} turns with score ${S.score+500}. The rival's book closes in ash.`:`You fall on turn ${S.turn}. The rival keeper stamps your page: PAID IN FULL.`;
+ document.getElementById('end').classList.remove('hidden');return true}
+function cardHTML(c,i,enemy){if(enemy)return `<div class="card back">✦</div>`;
+ return `<button class="card" ${c.cost>S.p.ember||S.busy?'disabled':''} onclick="play(${i})"><span class="cost">${c.cost}</span><div class="suit">${c.suit}</div><div class="name">${c.name}</div><div class="text">${c.text}</div><div class="pow">${c.fx.dmg?'⚔ '+c.fx.dmg:c.fx.guard?'🛡 '+c.fx.guard:'✦'}</div></button>`}
+function render(){let p=S.p,e=S.e;const el=id=>document.getElementById(id);
+ el('turn').textContent=S.turn;el('score').textContent=S.score;
+ el('pLife').textContent=p.life;el('eLife').textContent=e.life;
+ el('pGuard').textContent=p.guard;el('eGuard').textContent=e.guard;
+ el('ember').textContent=p.ember;el('emberMax').textContent=p.max;el('pDeck').textContent=p.deck.length;el('eDeck').textContent=e.deck.length;
+ el('pHand').innerHTML=p.hand.map((c,i)=>cardHTML(c,i)).join('')||'<i>No cards — end the turn.</i>';
+ el('eHand').innerHTML=e.hand.map(c=>cardHTML(c,0,true)).join('');
+ el('endBtn').disabled=S.busy}
+addEventListener('keydown',ev=>{if(!document.getElementById('title').classList.contains('hidden'))return;
+ if(ev.key>='1'&&ev.key<='9')play(+ev.key-1);if(ev.key==='Enter')endTurn()});
+S={turn:1,score:0,p:{life:24,guard:0,ember:3,max:3,deck:deck(),hand:[]},e:{life:24,guard:0,ember:3,max:3,deck:deck(),hand:[]},busy:false};
+draw(S.p,5);draw(S.e,5);render();
+const shot=params.get('shot');
+if(shot==='play'){start();let i=S.p.hand.findIndex(c=>c.cost<=S.p.ember);if(i>=0)play(i)}
+if(shot==='win'){start();S.turn=6;S.score=240;S.e.life=0;S.e.guard=0;render();checkEnd()}
+if(shot==='loss'){start();S.turn=8;S.score=120;S.p.life=0;render();checkEnd()}
+</script></body></html>
